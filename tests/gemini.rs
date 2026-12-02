@@ -1,4 +1,5 @@
-//! The scripted turn of `tests/agent.rs` through ADK-Rust's Gemini client, on its streamGenerateContent: the
+//! The scripted turn of `tests/agent.rs` through ADK-Rust's Gemini client, on its streamGenerateContent (and its
+//! generateContent, which ADK-Rust 3 calls when the run's mode is None): the
 //! declarations as it writes them (`parametersJsonSchema` or `parameters`), and the tools' answers as `functionResponse`
 //! parts. Its base URL takes ADK-Rust 2.3.
 
@@ -11,7 +12,7 @@ use common::agent::*;
 use common::{Request, serve};
 use serde_json::{Value, json};
 
-/// The same model on Gemini's streamGenerateContent.
+/// The same model on Gemini's streamGenerateContent, and its generateContent in one answer.
 async fn gemini_model(requests: Arc<Mutex<Vec<Value>>>) -> String {
     serve(move |request: Request| {
         let requests = Arc::clone(&requests);
@@ -25,7 +26,8 @@ async fn gemini_model(requests: Arc<Mutex<Vec<Value>>>) -> String {
                 .flatten()
                 .flat_map(|content| content["parts"].as_array().into_iter().flatten())
                 .any(|part| part.get("functionResponse").is_some());
-            assert!(path.ends_with(":streamGenerateContent"), "{path}");
+            let streamed = path.ends_with(":streamGenerateContent");
+            assert!(streamed || path.ends_with(":generateContent"), "{path}");
             let candidate = |parts: Vec<Value>, last: bool| {
                 let mut candidate = json!({"content": {"role": "model", "parts": parts}, "index": 0});
                 if last {
@@ -33,6 +35,17 @@ async fn gemini_model(requests: Arc<Mutex<Vec<Value>>>) -> String {
                 }
                 json!({"candidates": [candidate], "modelVersion": "scripted"})
             };
+            if !streamed {
+                let parts: Vec<Value> = if answered {
+                    vec![json!({"text": ANSWER})]
+                } else {
+                    calls()
+                        .into_iter()
+                        .map(|(name, args)| json!({"functionCall": {"name": name, "args": args}}))
+                        .collect()
+                };
+                return common::Answer::json(200, candidate(parts, true).to_string());
+            }
             let chunks: Vec<Value> = if answered {
                 let words: Vec<&str> = ANSWER.split_inclusive(' ').collect();
                 words

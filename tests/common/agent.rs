@@ -64,8 +64,8 @@ pub fn sse(events: Vec<Value>, done: bool) -> Answer {
         .body(body)
 }
 
-/// A scripted model on Chat Completions, streamed: each tool called in the first turn, [`ANSWER`] once it read their outputs.
-/// Its requests go to `requests`.
+/// A scripted model on Chat Completions: each tool called in the first turn, [`ANSWER`] once it read their outputs,
+/// streamed when the request asks it. Its requests go to `requests`.
 pub async fn chat_model(requests: Arc<Mutex<Vec<Value>>>) -> String {
     serve(move |request: Request| {
         let requests = Arc::clone(&requests);
@@ -73,8 +73,8 @@ pub async fn chat_model(requests: Arc<Mutex<Vec<Value>>>) -> String {
             assert_eq!(request.path(), "/v1/chat/completions");
             let body = request.json();
             requests.lock().unwrap().push(body.clone());
-            // An LlmAgent streams from its model whatever its run's mode, which is what its own client gets.
-            assert_eq!(body["stream"], true);
+            // ADK-Rust 2's LlmAgent streams from its model whatever its run's mode; 3's as the run's mode says.
+            let streamed = body["stream"] == true;
             let answered = body["messages"]
                 .as_array()
                 .into_iter()
@@ -92,6 +92,23 @@ pub async fn chat_model(requests: Arc<Mutex<Vec<Value>>>) -> String {
             let chunk = |delta: Value, finish: Option<&str>| {
                 json!({"id": "c", "object": "chat.completion.chunk", "created": 1, "model": "scripted", "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]})
             };
+            if !streamed {
+                        let message = match answered {
+                            false => json!({"role": "assistant", "content": null, "tool_calls": tool_calls()
+                                .into_iter()
+                                .map(|mut call| {
+                                    call.as_object_mut().unwrap().remove("index");
+                                    call
+                                })
+                                .collect::<Vec<_>>()}),
+                            true => json!({"role": "assistant", "content": ANSWER}),
+                        };
+                        let finish = if answered { "stop" } else { "tool_calls" };
+                        return Answer::json(
+                            200,
+                            json!({"id": "c", "object": "chat.completion", "created": 1, "model": "scripted", "choices": [{"index": 0, "message": message, "finish_reason": finish}]}).to_string(),
+                        );
+                    }
             match answered {
                 false => {
                     let mut events: Vec<Value> = tool_calls()
@@ -115,7 +132,7 @@ pub async fn chat_model(requests: Arc<Mutex<Vec<Value>>>) -> String {
     .await
 }
 
-/// The same model on Ollama's /api/chat, its stream one JSON object a line.
+/// The same model on Ollama's /api/chat, its stream one JSON object a line, else one object.
 pub async fn ollama_model(requests: Arc<Mutex<Vec<Value>>>) -> String {
     serve(move |request: Request| {
         let requests = Arc::clone(&requests);
@@ -123,7 +140,7 @@ pub async fn ollama_model(requests: Arc<Mutex<Vec<Value>>>) -> String {
             assert_eq!(request.path(), "/api/chat");
             let body = request.json();
             requests.lock().unwrap().push(body.clone());
-            assert_eq!(body["stream"], true);
+            let streamed = body["stream"] == true;
             let answered = body["messages"]
                 .as_array()
                 .into_iter()
@@ -153,6 +170,16 @@ pub async fn ollama_model(requests: Arc<Mutex<Vec<Value>>>) -> String {
                     line(json!({"role": "assistant", "content": ""}), true),
                 ]
             };
+            if !streamed {
+                // Its whole message in one object.
+                let mut message = lines[0]["message"].clone();
+                let text: String = lines
+                    .iter()
+                    .filter_map(|l| l["message"]["content"].as_str())
+                    .collect();
+                message["content"] = json!(text);
+                return Answer::json(200, line(message, true).to_string());
+            }
             let body: String = lines.iter().map(|l| format!("{l}\n")).collect();
             Answer::status(200).header("Content-Type", "application/x-ndjson").body(body)
         }
@@ -287,8 +314,14 @@ pub fn check_run(events: &[Event], seen: &Seen) {
         .iter()
         .find_map(|response| response["error"].as_str())
         .expect("the failure's words");
+    // ADK-Rust 2 gives the model "tool.not_found: <words>", 3 "tool '<name>' failed: tool.not_found
+    // (datacircle.not_found): <words>", a not-found's words whole (its rejections' alone, the rest redacted).
+    let words = "no API has the slug nope. datacircle_list_apis gives every API's slug.";
     assert!(
-        failed.starts_with("tool.not_found: no API has the slug nope. datacircle_list_apis gives every API's slug."),
+        failed.starts_with(&format!("tool.not_found: {words}"))
+            || failed.starts_with(&format!(
+                "tool 'datacircle_best_plans' failed: tool.not_found (datacircle.not_found): {words}"
+            )),
         "{failed}"
     );
     let text: String = parts(events)

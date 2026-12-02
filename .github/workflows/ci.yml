@@ -16,11 +16,24 @@ jobs:
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
       - run: cargo check --no-default-features --features native-tls
-  adk-rust-2-0:
-    # The tests, the README's code with them, on ADK-Rust 2.0.0; tests/gemini.rs takes 2.3's Gemini base URL.
+      - run: cargo check --no-default-features --features rustls
+  adk-rust-2:
+    # The tests, the README's code with them, on ADK-Rust 2.0.0 and 2.3.0 (Cargo.lock is on 3.0); tests/gemini.rs takes
+    # 2.3's Gemini base URL.
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        version: ["2.0.0", "2.3.0"]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - run: for c in adk-rust adk-agent adk-model adk-runner adk-session adk-tool adk-gemini adk-telemetry adk-rust-macros adk-core; do cargo update -p $c --precise 2.0.0; done
+      - name: ADK-Rust ${{ matrix.version }}
+        run: |
+          for c in adk-rust adk-agent adk-model adk-runner adk-session adk-tool adk-gemini adk-telemetry adk-rust-macros adk-core; do
+            for v in $(grep -A1 "^name = \"$c\"\$" Cargo.lock | sed -n 's/^version = "\(.*\)"$/\1/p'); do
+              [ "$v" = "${{ matrix.version }}" ] || cargo update -p "$c@$v" --precise "${{ matrix.version }}"
+            done
+          done
       - run: cargo test --lib --test tools --test agent && cargo test --doc
+      - if: matrix.version == '2.3.0'
+        run: cargo test --test gemini
