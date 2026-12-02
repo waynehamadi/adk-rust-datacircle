@@ -10,7 +10,7 @@ homepage = "https://datacircle.dev"
 readme = "README.md"
 keywords = ["adk", "agents", "llm", "tools", "gtm"]
 categories = ["api-bindings", "web-programming::http-client"]
-exclude = [".github"]
+exclude = [".github", "ci"]
 
 [features]
 default = ["rustls"]

@@ -92,13 +92,24 @@ for tool in datacircle.tools() {
 assert_eq!(datacircle.tools().len(), 4);
 ```
 
+In a `CodeActAgent` (ADK-Rust's `codeact-monty` feature), the model's Python calls each by `call_tool`, like `call_tool("datacircle_best_plans", {"slug": "email-finder"})`, and a failure raises its words:
+
+```rust,ignore
+let agent = CodeActAgent::builder()
+    .name("gtm_api_advisor")
+    .model(model)
+    .runtime(Arc::new(MontyRuntime::new()))
+    .toolset(Arc::new(Datacircle::new().toolset()))
+    .build()?;
+```
+
 `call`, `list_apis`, `best_plans`, `search_plans` and `provider` call the API without an agent.
 
 Each tool is read-only and safe to run at once with others, so `ToolExecutionStrategy::Auto` runs them in parallel. A call that gives no data fails with an `AdkError` whose words say what to send instead (an API's slug, where a provider's plans are): the agent hands the model `{"error": ...}` with them and its run goes on. A 429, a 5xx, a timeout or no answer is marked retryable, for a `RetryBudget`. One 429 is waited for, as its Retry-After says.
 
 ## Tests
 
-`cargo test`, and `DATACIRCLE_LIVE=1 cargo test` for the live API: each tool on a stub of the API, and an `LlmAgent` on a scripted model through ADK-Rust's OpenAI-compatible, Ollama and Gemini clients.
+`cargo test`, and `DATACIRCLE_LIVE=1 cargo test` for the live API: each tool on a stub of the API, and an `LlmAgent` on a scripted model through ADK-Rust's OpenAI-compatible, Ollama and Gemini clients. In `ci/codeact`, the same in a `CodeActAgent` on Monty: one script calls each tool.
 
 ## License
 

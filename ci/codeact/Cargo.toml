@@ -1,0 +1,17 @@
+[package]
+name = "codeact-check"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "The four tools in ADK-Rust's CodeActAgent on Monty, its Python runtime: tests only."
+
+# Its own crate: codeact-monty builds the Monty interpreter, which the crate's users need not.
+[dev-dependencies]
+adk-rust-datacircle = { path = "../.." }
+adk-rust = { version = "3", features = ["openai", "tools", "codeact-monty"] }
+flate2 = "1"
+reqwest = { version = "0.13", default-features = false }
+schemars = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "io-util", "time"] }
